@@ -240,3 +240,41 @@ class CycleIngestionTests(unittest.TestCase):
         self.assertEqual(read_imported_cycle(self.j, self.plan, self.p, o),
                          CycleReadback("CONFLICT"))
         self.assertEqual(self.evidence()[0][0], digest)
+
+
+    def test_readback_recognizes_source_replay_across_contexts(self):
+        first = self.obs(1)
+        self.assertIsNotNone(self.ingest(first))
+        self.rotate(J)
+        fresh = self.obs(2)
+        replay = replace(fresh, source_digest=first.source_digest)
+        before = self.j.db.total_changes
+        self.assertEqual(read_imported_cycle(self.j, self.plan, self.p, replay),
+                         CycleReadback("CONFLICT"))
+        self.assertIsNone(self.ingest(replay))
+        self.assertEqual(self.j.db.total_changes, before)
+        self.assertEqual(read_imported_cycle(self.j, self.plan, self.p, fresh),
+                         CycleReadback("ABSENT"))
+        self.assertIsNotNone(self.ingest(fresh))
+
+    def test_idempotent_retry_checks_evidence_index_not_just_bytes(self):
+        o = self.obs(1)
+        digest = self.ingest(o)
+        self.j.db.execute("UPDATE evidence SET head=? WHERE digest=?", (J,digest))
+        before = self.j.db.total_changes
+        self.assertIsNone(self.ingest(o))
+        self.assertEqual(read_imported_cycle(self.j, self.plan, self.p, o),
+                         CycleReadback("CONFLICT"))
+        self.assertEqual(self.j.db.total_changes, before)
+
+    def test_orphan_evidence_cannot_be_adopted_as_new_import(self):
+        o = self.obs(1)
+        self.assertIsNotNone(self.ingest(o))
+        self.j.db.execute("DELETE FROM cycle")
+        self.j.db.execute("DELETE FROM incident_cycle_v1")
+        self.j.db.execute("DELETE FROM cycle_import_v1")
+        before = self.j.db.total_changes
+        self.assertIsNone(self.ingest(o))
+        self.assertEqual(read_imported_cycle(self.j, self.plan, self.p, o),
+                         CycleReadback("CONFLICT"))
+        self.assertEqual(self.j.db.total_changes, before)
