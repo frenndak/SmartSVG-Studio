@@ -45,6 +45,15 @@ class SolutionHint:
     agent_work_executed: bool = False
 
 
+@dataclass(frozen=True)
+class SolutionAlternatives:
+    hints: tuple
+    skipped_attempted: int = 0
+    rejected_records: int = 0
+    status: str = "OBSERVED"
+    qualification: str = "REVALIDATE_ADVISORY_ONLY"
+
+
 def _canonical(obj):
     return json.dumps(obj, sort_keys=True, separators=(",", ":"),
                       ensure_ascii=True, allow_nan=False).encode()
@@ -166,25 +175,63 @@ class SolutionMemory:
         cannot promote a historical solution. Multiple hints are alternatives,
         not an instruction to execute any of them.
         """
+        return self._alternatives(profile, incident, resource, compatibility,
+                                  known_present=known_present, known_absent=known_absent,
+                                  verify=verify, attempted=(), isolate=False).hints
+
+    def alternatives(self, profile, incident, resource, compatibility, *,
+                     known_present=(), known_absent=(), attempted=(), verify):
+        """Offer untried compatible strategies; isolate individual bad records.
+
+        attempted is a caller-observed list of strategies already exhausted
+        in this exact incident/context, not a permanent blacklist. A new
+        context requires new observations. A corrupt record is never reused;
+        a corrupt or unavailable inventory produces no advice. No writes.
+        """
+        if (not _flags(attempted) or any(v not in STRATEGIES for v in attempted)):
+            raise ValueError("invalid attempted strategies")
+        return self._alternatives(profile, incident, resource, compatibility,
+                                  known_present=known_present, known_absent=known_absent,
+                                  verify=verify, attempted=attempted, isolate=True)
+
+    def _alternatives(self, profile, incident, resource, compatibility, *,
+                      known_present, known_absent, verify, attempted, isolate):
         scope = _scope(profile)
         if (not _matches(DIGEST, incident) or not _matches(TOKEN, resource)
                 or not _matches(DIGEST, compatibility) or not _flags(known_present)
                 or not _flags(known_absent) or set(known_present) & set(known_absent)
                 or not callable(verify)):
             raise ValueError("invalid current incident context")
-        rows = self.db.execute(
-            "SELECT digest,validation,raw FROM solution_v1 WHERE scope=? AND incident=? "
-            "AND resource=? AND compatibility=? ORDER BY digest LIMIT ?",
-            (scope, incident, resource, compatibility, MAX_HISTORY+1)).fetchall()
+        try:
+            rows = self.db.execute(
+                "SELECT digest,validation,raw FROM solution_v1 WHERE scope=? AND incident=? "
+                "AND resource=? AND compatibility=? ORDER BY digest LIMIT ?",
+                (scope, incident, resource, compatibility, MAX_HISTORY+1)).fetchall()
+        except sqlite3.Error:
+            if not isolate:
+                raise
+            return SolutionAlternatives((), status="MEMORY_UNAVAILABLE")
         if len(rows) > MAX_HISTORY:
-            raise ValueError("solution history exceeds bound")
+            if not isolate:
+                raise ValueError("solution history exceeds bound")
+            return SolutionAlternatives((), status="INVENTORY_INVALID")
         result = []
+        rejected = skipped = 0
         for digest, validation, raw in rows:
-            solution = _decode(raw, digest)
-            if ((solution.profile, solution.incident, solution.resource,
-                 solution.compatibility, solution.validation_digest) !=
-                    (profile, incident, resource, compatibility, validation)):
-                raise ValueError("solution index context mismatch")
+            try:
+                solution = _decode(raw, digest)
+                if ((solution.profile, solution.incident, solution.resource,
+                     solution.compatibility, solution.validation_digest) !=
+                        (profile, incident, resource, compatibility, validation)):
+                    raise ValueError("solution index context mismatch")
+            except (ValueError, RecursionError):
+                if not isolate:
+                    raise
+                rejected += 1
+                continue
+            if solution.strategy in attempted:
+                skipped += 1
+                continue
             if (not set(solution.prerequisites) <= set(known_present)
                     or not set(solution.contraindications) <= set(known_absent)):
                 continue
@@ -195,4 +242,4 @@ class SolutionMemory:
                 continue
             if applicable is True:
                 result.append(SolutionHint(solution.strategy, digest, solution.validated_revision))
-        return tuple(result)
+        return SolutionAlternatives(tuple(result), skipped, rejected)

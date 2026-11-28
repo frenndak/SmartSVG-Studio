@@ -127,3 +127,63 @@ class SolutionMemoryTests(unittest.TestCase):
         result=self.hints(verify=verify)
         self.assertEqual([h.strategy for h in result],["INSPECT_INDEPENDENT"])
         self.assertNotIn("private partial response",str(result))
+
+
+    def alternatives(self, **kwargs):
+        args = dict(profile=PROFILE, incident=INCIDENT, resource="pr:195",
+                    compatibility=COMPAT, known_present=("alternate-read-supported",),
+                    known_absent=("write-result-unknown",), verify=lambda s: True)
+        args.update(kwargs)
+        return self.m.alternatives(**args)
+
+    def test_exhausted_strategy_is_not_repeated_even_with_other_receipt(self):
+        self.m.store(SOLUTION)
+        self.m.store(replace(SOLUTION, validation_digest="1"*64))
+        other = replace(SOLUTION, strategy="INSPECT_INDEPENDENT", validation_digest="2"*64)
+        self.m.store(other)
+        checked = []
+        result = self.alternatives(attempted=("RETRY_READ_ALTERNATE",),
+                                   verify=lambda s: checked.append(s.strategy) or True)
+        self.assertEqual([h.strategy for h in result.hints], ["INSPECT_INDEPENDENT"])
+        self.assertEqual(checked, ["INSPECT_INDEPENDENT"])
+        self.assertEqual(result.skipped_attempted, 2)
+        self.assertEqual(result.rejected_records, 0)
+        # A caller must re-observe exclusions for a new incident context.
+        self.assertEqual(len(self.alternatives().hints), 3)
+
+    def test_corrupt_record_does_not_hide_compatible_alternative(self):
+        digest = self.m.store(SOLUTION)
+        other = self.m.store(replace(SOLUTION, strategy="INSPECT_INDEPENDENT",
+                                     validation_digest="1"*64))
+        self.m.db.execute("UPDATE solution_v1 SET raw=? WHERE digest=?", (b"broken", digest))
+        before = self.m.db.total_changes
+        checked = []
+        result = self.alternatives(verify=lambda s: checked.append(s.strategy) or True)
+        self.assertEqual([h.solution_digest for h in result.hints], [other])
+        self.assertEqual(checked, ["INSPECT_INDEPENDENT"])
+        self.assertEqual(result.rejected_records, 1)
+        self.assertEqual(self.m.db.total_changes, before)
+        with self.assertRaises(ValueError):
+            self.hints()
+
+    def test_unavailable_memory_is_explicit_not_an_authorization(self):
+        self.m.db.execute("DROP TABLE solution_v1")
+        result = self.alternatives()
+        self.assertEqual(result.status, "MEMORY_UNAVAILABLE")
+        self.assertEqual(result.hints, ())
+        self.assertEqual(result.qualification, "REVALIDATE_ADVISORY_ONLY")
+
+    def test_overbound_inventory_refuses_partial_advice(self):
+        self.m.store(SOLUTION)
+        self.m.store(replace(SOLUTION, validation_digest="1"*64))
+        with patch("tools.smartsvg_controller_solutions.MAX_HISTORY", 1):
+            result = self.alternatives()
+            self.assertEqual(result.status, "INVENTORY_INVALID")
+            self.assertEqual(result.hints, ())
+
+    def test_attempted_input_must_be_bounded_canonical_known_strategies(self):
+        for invalid in (["RETRY_READ_ALTERNATE"], ("UNKNOWN",),
+                        ("RETRY_READ_ALTERNATE", "RETRY_READ_ALTERNATE"),
+                        ("RETRY_READ_ALTERNATE", "INSPECT_INDEPENDENT")):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                self.alternatives(attempted=invalid)
