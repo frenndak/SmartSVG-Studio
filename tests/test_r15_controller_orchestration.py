@@ -282,3 +282,54 @@ class OrchestrationTests(unittest.TestCase):
         self.assertEqual(result.status, "ATTEMPT_MEMORY_UNAVAILABLE")
         self.assertEqual(result.hints, ())
         self.assertEqual(reservation.recovery_advice, "CHANGE_STRATEGY")
+
+
+    def test_recovery_bridge_released_assignment_never_queries_memory(self):
+        from tools.smartsvg_controller_orchestration import advise_recovery_alternatives
+        plan, reservation, memory, profile = self.recovery_fixture()
+        self.j.release("pr:192", reservation.context_key, "A", reservation.fence)
+        result = advise_recovery_alternatives(plan, reservation, self.j, memory, profile,
+                    compatibility="9"*64, known_absent=("write-result-unknown",),
+                    verify=lambda s: self.fail("released lease cannot verify"), now=NOW)
+        self.assertEqual(result.status, "RESERVATION_EXPIRED")
+        self.assertEqual(result.hints, ())
+
+    def test_recovery_bridge_discards_hints_if_fence_changes_during_verify(self):
+        from tools.smartsvg_controller_orchestration import advise_recovery_alternatives
+        plan, reservation, memory, profile = self.recovery_fixture()
+        def verify(solution):
+            self.j.release("pr:192", reservation.context_key, "A", reservation.fence)
+            successor = reserve_next(plan, "A", self.j, now=NOW)
+            self.assertNotEqual(successor.fence, reservation.fence)
+            return True
+        result = advise_recovery_alternatives(plan, reservation, self.j, memory, profile,
+                    compatibility="9"*64, known_absent=("write-result-unknown",),
+                    verify=verify, now=NOW)
+        self.assertEqual(result.status, "RESERVATION_EXPIRED")
+        self.assertEqual(result.hints, ())
+
+    def test_recovery_bridge_discards_hints_after_new_progress(self):
+        from tools.smartsvg_controller_orchestration import advise_recovery_alternatives
+        plan, reservation, memory, profile = self.recovery_fixture()
+        def verify(solution):
+            self.assertTrue(self.j.record_cycle(
+                "pr:192", reservation.context_key, "A", reservation.fence,
+                run="new-progress", ordinal=1, outcome="PROGRESS", receipt="8"*64))
+            return True
+        result = advise_recovery_alternatives(plan, reservation, self.j, memory, profile,
+                    compatibility="9"*64, known_absent=("write-result-unknown",),
+                    verify=verify, now=NOW)
+        self.assertEqual(result.status, "RECOVERY_CHANGED")
+        self.assertEqual(result.hints, ())
+
+    def test_recovery_bridge_rejects_expired_plan_after_slow_verify(self):
+        from unittest.mock import patch
+        from tools.smartsvg_controller_orchestration import advise_recovery_alternatives
+        plan, reservation, memory, profile = self.recovery_fixture()
+        with patch("tools.smartsvg_controller_orchestration._now",
+                   side_effect=(NOW, NOW + timedelta(minutes=6))):
+            result = advise_recovery_alternatives(plan, reservation, self.j, memory, profile,
+                        compatibility="9"*64, known_absent=("write-result-unknown",),
+                        verify=lambda s: True)
+        self.assertEqual(result.status, "PLAN_EXPIRED")
+        self.assertEqual(result.hints, ())

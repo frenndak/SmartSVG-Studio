@@ -242,15 +242,43 @@ def advise_recovery_alternatives(plan, reservation, journal, memory, profile, *,
         return SolutionAlternatives((), status="RECONCILIATION_REQUIRED")
     item = "pr:" + str(number)
     incident = routing_incident(plan, p)
+    if type(reservation.fence) is not int or reservation.fence < 1:
+        return SolutionAlternatives((), status="CONTEXT_MISMATCH")
+
+    def read_current():
+        # Do not keep a DB transaction open during an external verifier call.
+        # Both reads are local, advisory observations, not a distributed lock.
+        if not journal.db.execute(
+                "SELECT 1 FROM work WHERE item=? AND head=? AND owner=? "
+                "AND fence=? AND expires>?",
+                (item, key, reservation.owner, reservation.fence, journal.clock())
+        ).fetchone():
+            return "RESERVATION_EXPIRED", None
+        return None, journal.advise(item, key, reservation.owner, incident=incident)
+
     try:
-        current = journal.advise(item, key, reservation.owner, incident=incident)
-    except (SQLiteError, ValueError, OSError):
+        failure, current = read_current()
+        if failure:
+            return SolutionAlternatives((), status=failure)
+        if current != reservation.recovery_advice:
+            return SolutionAlternatives((), status="RECOVERY_CHANGED")
+        if current not in ("CHANGE_STRATEGY", "PROPOSE_HANDOFF_REVIEW"):
+            return SolutionAlternatives((), status="NO_STRATEGY_CHANGE")
+        result = memory.remembered_alternatives(
+            profile, incident, item, compatibility, context=key,
+            role=reservation.owner, known_present=known_present,
+            known_absent=known_absent, verify=verify)
+        # The verifier can take time or observe a concurrent recovery.
+        # Discard all hints if the assignment or its recovery state changed.
+        failure, after = read_current()
+        if failure:
+            return SolutionAlternatives((), status=failure)
+        if after != current:
+            return SolutionAlternatives((), status="RECOVERY_CHANGED")
+        try:
+            _fresh(plan.finished, _now(now))
+        except ValueError:
+            return SolutionAlternatives((), status="PLAN_EXPIRED")
+        return result
+    except (SQLiteError, OSError):
         return SolutionAlternatives((), status="RECOVERY_HISTORY_UNAVAILABLE")
-    if current != reservation.recovery_advice:
-        return SolutionAlternatives((), status="RECOVERY_CHANGED")
-    if current not in ("CHANGE_STRATEGY", "PROPOSE_HANDOFF_REVIEW"):
-        return SolutionAlternatives((), status="NO_STRATEGY_CHANGE")
-    return memory.remembered_alternatives(profile, incident, item, compatibility,
-                                          context=key, role=reservation.owner,
-                                          known_present=known_present,
-                                          known_absent=known_absent, verify=verify)
