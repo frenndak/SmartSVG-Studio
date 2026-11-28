@@ -6,7 +6,8 @@ from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 
 from tools.smartsvg_controller_objectives import Profile, Objective, Receipt
-from tools.smartsvg_controller_missions import MissionJournal, MissionError, plan_mission_resumption
+from tools.smartsvg_controller_missions import (MissionJournal, MissionError, plan_mission_resumption,
+                                                  WakeObservation, wake_held_mission)
 
 M, P, R, H, J = (c * 40 for c in "abcde")
 PROFILE = Profile("smartsvg", "frenndak/SmartSVG-Studio", "main", P, R)
@@ -360,3 +361,97 @@ class MissionJournalTests(unittest.TestCase):
         self.assertEqual(advice[first.key].action, "BLOCKED_GRAPH")
         self.assertEqual(advice[child.key].action, "BLOCKED_GRAPH")
         self.assertEqual(result.selected.objective.objective, independent.key)
+
+
+    def wake_observation(self, held, evidence="b"*64):
+        return WakeObservation(PROFILE, held.objective.key, held.main,
+                               held.objective.revision, held.objective.role,
+                               held.generation, held.digest, held.next_action, evidence)
+
+    def test_held_mission_wakes_only_after_explicit_observation(self):
+        for state in ("WAITING", "BLOCKED_LOCAL"):
+            with self.subTest(state=state):
+                journal = MissionJournal(":memory:")
+                try:
+                    first = journal.create(PROFILE, OBJECTIVE, M)
+                    held = journal.advance(PROFILE, OBJECTIVE.key,
+                        expected_generation=first.generation, expected_digest=first.digest,
+                        main=M, revision=H, role="A", state=state,
+                        next_action="RECHECK_CONDITION", evidence=E)
+                    self.assertIsNone(plan_mission_resumption(
+                        journal, PROFILE, M, (OBJECTIVE,), role="A").selected)
+                    observed = self.wake_observation(held)
+                    active = wake_held_mission(journal, PROFILE, M, (OBJECTIVE,), observed)
+                    self.assertEqual(active.state, "ACTIVE")
+                    self.assertEqual(active.next_action, "VERIFY_CRITERION")
+                    self.assertEqual(active.predecessor, held.digest)
+                    self.assertEqual(plan_mission_resumption(
+                        journal, PROFILE, M, (OBJECTIVE,), role="A").selected.checkpoint, active)
+                    self.assertIsNone(wake_held_mission(
+                        journal, PROFILE, M, (OBJECTIVE,), observed))
+                finally:
+                    journal.close()
+
+    def test_wake_refuses_stale_scope_condition_and_replayed_evidence(self):
+        held = self.advance(self.first, state="WAITING")
+        observed = self.wake_observation(held)
+        for changed in (replace(observed, profile=replace(PROFILE, project="other")),
+                        replace(observed, main=J), replace(observed, revision=J),
+                        replace(observed, role="B"), replace(observed, generation=1),
+                        replace(observed, checkpoint_digest="c"*64),
+                        replace(observed, condition="OTHER_CONDITION"),
+                        replace(observed, evidence=E)):
+            self.assertIsNone(wake_held_mission(
+                self.j, PROFILE, M, (OBJECTIVE,), changed))
+        self.assertEqual(self.j.latest(PROFILE, OBJECTIVE.key), held)
+
+    def test_wake_does_not_override_dependency_or_quarantine(self):
+        dep = replace(OBJECTIVE, key="dependency", role="B")
+        child = replace(OBJECTIVE, key="child", dependencies=(dep.key,))
+        first = self.j.create(PROFILE, child, M)
+        held = self.j.advance(PROFILE, child.key, expected_generation=first.generation,
+                              expected_digest=first.digest, main=M, revision=H, role="A",
+                              state="WAITING", next_action="CHECK_DEPENDENCY", evidence=E)
+        observed = self.wake_observation(held)
+        proof = Receipt(PROFILE, M, dep.key, H, "proof", "PASS", True, "c"*64)
+        self.assertIsNone(wake_held_mission(self.j, PROFILE, M, (dep, child), observed))
+        for key in (dep.key, child.key):
+            self.assertIsNone(wake_held_mission(self.j, PROFILE, M, (dep, child),
+                observed, receipts=(proof,), quarantined=(key,)))
+        self.assertEqual(self.j.latest(PROFILE, child.key), held)
+        active = wake_held_mission(self.j, PROFILE, M, (dep, child),
+                                   observed, receipts=(proof,))
+        self.assertEqual(active.state, "ACTIVE")
+
+    def test_wake_refuses_cancelled_or_already_observed_criteria(self):
+        held = self.advance(self.first, state="WAITING")
+        proof = Receipt(PROFILE, M, OBJECTIVE.key, H, "proof", "PASS", True, "c"*64)
+        self.assertIsNone(wake_held_mission(self.j, PROFILE, M, (OBJECTIVE,),
+                          self.wake_observation(held), receipts=(proof,)))
+        cancelled = self.advance(held, state="CANCELLED", evidence="d"*64)
+        self.assertIsNone(wake_held_mission(self.j, PROFILE, M, (OBJECTIVE,),
+                                           self.wake_observation(cancelled)))
+        self.assertEqual(self.j.latest(PROFILE, OBJECTIVE.key), cancelled)
+
+    def test_wake_preserves_cas_after_concurrent_checkpoint_change(self):
+        from unittest.mock import patch
+        held = self.advance(self.first, state="WAITING")
+        observed = self.wake_observation(held)
+        original = self.j.advance
+        def competing(*args, **kwargs):
+            newer = original(PROFILE, OBJECTIVE.key, expected_generation=held.generation,
+                             expected_digest=held.digest, main=M, revision=H, role="A",
+                             state="BLOCKED_LOCAL", next_action="CHECK_NEW", evidence="c"*64)
+            self.assertIsNotNone(newer)
+            return original(*args, **kwargs)
+        with patch.object(self.j, "advance", side_effect=competing) as attempt:
+            self.assertIsNone(wake_held_mission(self.j, PROFILE, M, (OBJECTIVE,), observed))
+            attempt.assert_called_once()
+        self.assertEqual(self.j.latest(PROFILE, OBJECTIVE.key).next_action, "CHECK_NEW")
+
+    def test_wake_rejects_changed_contract_without_mutation(self):
+        held = self.advance(self.first, state="WAITING")
+        changed = replace(OBJECTIVE, criteria=("new-proof",))
+        self.assertIsNone(wake_held_mission(self.j, PROFILE, M, (changed,),
+                                           self.wake_observation(held)))
+        self.assertEqual(self.j.latest(PROFILE, OBJECTIVE.key), held)
