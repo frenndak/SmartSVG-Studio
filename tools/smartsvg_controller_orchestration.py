@@ -201,3 +201,56 @@ def reserve_next(plan, role, journal, *, now=None, ttl=300, roadmap_ranks=None):
             return Reservation(number, action, head, key, role, fence,
                                journal.checkpoint(item, key) or "", advice)
     return None
+
+
+def advise_recovery_alternatives(plan, reservation, journal, memory, profile, *,
+                                 compatibility, known_present=(), known_absent=(),
+                                 verify, now=None):
+    """Attach learned alternatives to a current local recovery assignment.
+
+    Never changes the assignment, lease, ownership or merge/retry authority.
+    The caller must observe exact compatibility and independently verify
+    historical solutions. Unknown write results remain on reconciliation,
+    not ordinary strategy selection. Missing memory is not a routing gate.
+    """
+    from .smartsvg_controller_objectives import _validate_profile
+    from .smartsvg_controller_solutions import SolutionMemory, SolutionAlternatives, _flags
+    from sqlite3 import Error as SQLiteError
+
+    if (type(plan) is not Plan or type(reservation) is not Reservation
+            or not isinstance(memory, SolutionMemory)):
+        raise ValueError("invalid recovery advice input")
+    _validate_profile(profile)
+    if (not _flags(known_present) or not _flags(known_absent)
+            or set(known_present) & set(known_absent) or not callable(verify)):
+        raise ValueError("invalid recovery conditions")
+    _fresh(plan.finished, _now(now))
+    if (profile.project, profile.repository, profile.branch, profile.policy_blob) != (
+            "smartsvg", REPO, "main", plan.policy_blob):
+        return SolutionAlternatives((), status="CONTEXT_MISMATCH")
+    matches = tuple(p for p in plan.proposals if p.number == reservation.number)
+    if len(matches) != 1 or reservation.owner not in ("A", "B"):
+        return SolutionAlternatives((), status="CONTEXT_MISMATCH")
+    p = matches[0]
+    number, action = dispatch(reservation.owner,
+                              (Work(p.number, p.writer, p.action),), plan.code_wip)
+    key = _context(plan, p)
+    if (number, action, p.head, key) != (reservation.number, reservation.action,
+                                       reservation.head, reservation.context_key):
+        return SolutionAlternatives((), status="CONTEXT_MISMATCH")
+    if "write-result-unknown" not in known_absent:
+        return SolutionAlternatives((), status="RECONCILIATION_REQUIRED")
+    item = "pr:" + str(number)
+    incident = routing_incident(plan, p)
+    try:
+        current = journal.advise(item, key, reservation.owner, incident=incident)
+    except (SQLiteError, ValueError, OSError):
+        return SolutionAlternatives((), status="RECOVERY_HISTORY_UNAVAILABLE")
+    if current != reservation.recovery_advice:
+        return SolutionAlternatives((), status="RECOVERY_CHANGED")
+    if current not in ("CHANGE_STRATEGY", "PROPOSE_HANDOFF_REVIEW"):
+        return SolutionAlternatives((), status="NO_STRATEGY_CHANGE")
+    return memory.remembered_alternatives(profile, incident, item, compatibility,
+                                          context=key, role=reservation.owner,
+                                          known_present=known_present,
+                                          known_absent=known_absent, verify=verify)

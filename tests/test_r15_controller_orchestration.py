@@ -198,3 +198,87 @@ class OrchestrationTests(unittest.TestCase):
         changed = replace(plan.proposals[0], head=K)
         resumed = reserve_next(replace(plan, proposals=(changed, own_review)), "A", self.j, now=NOW)
         self.assertEqual((resumed.number, resumed.recovery_advice), (192, "RESUME_CHECKPOINT"))
+
+
+    def recovery_fixture(self):
+        from tools.smartsvg_controller_orchestration import routing_incident
+        from tools.smartsvg_controller_objectives import Profile
+        from tools.smartsvg_controller_solutions import Solution, SolutionMemory, ExhaustedAttempt
+        plan = self.plan()
+        first = reserve_next(plan, "A", self.j, now=NOW)
+        proposal = plan.proposals[0]
+        incident = routing_incident(plan, proposal)
+        for n in (1, 2):
+            self.assertTrue(self.j.record_incident_cycle(
+                "pr:192", first.context_key, "A", first.fence, incident=incident,
+                run=str(n), ordinal=n, outcome="NO_PROGRESS"))
+        self.j.release("pr:192", first.context_key, "A", first.fence)
+        reservation = reserve_next(plan, "A", self.j, now=NOW)
+        self.assertEqual(reservation.recovery_advice, "CHANGE_STRATEGY")
+        profile = Profile("smartsvg", REPO, "main", P, "f"*40)
+        memory = SolutionMemory(":memory:")
+        self.addCleanup(memory.close)
+        for strategy, proof in (("RETRY_READ_ALTERNATE", "1"*64),
+                                ("INSPECT_INDEPENDENT", "2"*64)):
+            memory.store(Solution(profile, incident, "pr:192", "failure", "transport",
+                                  strategy, "9"*64, H, proof))
+        memory.record_exhaustion(ExhaustedAttempt(profile, incident, "pr:192", "9"*64,
+                                                  reservation.context_key, "A",
+                                                  "RETRY_READ_ALTERNATE", "3"*64))
+        return plan, reservation, memory, profile
+
+    def test_recovery_bridge_uses_persisted_exhaustion_without_mutation(self):
+        from tools.smartsvg_controller_orchestration import advise_recovery_alternatives
+        plan, reservation, memory, profile = self.recovery_fixture()
+        before = (self.j.db.total_changes, memory.db.total_changes)
+        result = advise_recovery_alternatives(plan, reservation, self.j, memory, profile,
+                    compatibility="9"*64, known_absent=("write-result-unknown",),
+                    verify=lambda s: True, now=NOW)
+        self.assertEqual([h.strategy for h in result.hints], ["INSPECT_INDEPENDENT"])
+        self.assertEqual(result.skipped_attempted, 1)
+        self.assertEqual((self.j.db.total_changes, memory.db.total_changes), before)
+        self.assertFalse(result.hints[0].merge_authorized)
+
+    def test_recovery_bridge_rejects_stale_context_role_and_unknown_write(self):
+        from dataclasses import replace
+        from tools.smartsvg_controller_orchestration import advise_recovery_alternatives
+        plan, reservation, memory, profile = self.recovery_fixture()
+        args = dict(compatibility="9"*64, known_absent=("write-result-unknown",),
+                    verify=lambda s: self.fail("must not verify"), now=NOW)
+        for changed in (replace(reservation, head=K), replace(reservation, owner="B"),
+                        replace(reservation, context_key="0"*64)):
+            result = advise_recovery_alternatives(plan, changed, self.j, memory, profile, **args)
+            self.assertEqual(result.status, "CONTEXT_MISMATCH")
+        result = advise_recovery_alternatives(plan, reservation, self.j, memory,
+                    replace(profile, policy_blob=H), **args)
+        self.assertEqual(result.status, "CONTEXT_MISMATCH")
+        result = advise_recovery_alternatives(plan, reservation, self.j, memory, profile,
+                    **dict(args, known_absent=()))
+        self.assertEqual(result.status, "RECONCILIATION_REQUIRED")
+
+    def test_recovery_bridge_does_not_repeat_ordinary_wait_or_changed_advice(self):
+        from dataclasses import replace
+        from tools.smartsvg_controller_orchestration import advise_recovery_alternatives
+        plan, reservation, memory, profile = self.recovery_fixture()
+        args = dict(compatibility="9"*64, known_absent=("write-result-unknown",),
+                    verify=lambda s: self.fail("must not verify"), now=NOW)
+        result = advise_recovery_alternatives(plan, replace(reservation,
+                    recovery_advice="RESUME_CHECKPOINT"), self.j, memory, profile, **args)
+        self.assertEqual(result.status, "RECOVERY_CHANGED")
+        self.j.record_cycle("pr:192", reservation.context_key, "A", reservation.fence,
+                            run="wait", ordinal=1, outcome="WAIT_CI")
+        waiting = replace(reservation, recovery_advice="OTHER_ACTIONABLE_WORK")
+        result = advise_recovery_alternatives(plan, waiting, self.j, memory, profile, **args)
+        self.assertEqual(result.status, "NO_STRATEGY_CHANGE")
+        self.assertEqual(result.hints, ())
+
+    def test_recovery_bridge_unavailable_memory_does_not_change_assignment(self):
+        from tools.smartsvg_controller_orchestration import advise_recovery_alternatives
+        plan, reservation, memory, profile = self.recovery_fixture()
+        memory.db.execute("DROP TABLE exhausted_attempt_v1")
+        result = advise_recovery_alternatives(plan, reservation, self.j, memory, profile,
+                    compatibility="9"*64, known_absent=("write-result-unknown",),
+                    verify=lambda s: True, now=NOW)
+        self.assertEqual(result.status, "ATTEMPT_MEMORY_UNAVAILABLE")
+        self.assertEqual(result.hints, ())
+        self.assertEqual(reservation.recovery_advice, "CHANGE_STRATEGY")
