@@ -118,19 +118,24 @@ def _receipt_valid(r, profile, main, by_key):
                 and (r.status not in ("PASS", "FAIL") or r.executed is True))
 
 
-def plan_objectives(profile, main, objectives, receipts=()):
+def plan_objectives(profile, main, objectives, receipts=(), *, quarantined=()):
     """Use exact-context receipts; isolate unknown dependencies and cycles.
 
     No result authorizes creating a PR, transferring a writer, skipping a
     review, or promoting a criterion. The caller must re-read mutable facts
     and enforce existing policy. Preparation is separately opted in, never
     equivalent to qualifying an objective with unfinished dependencies.
+    Quarantined histories cannot satisfy a prerequisite, even if a receipt
+    appears current. Preserve all receipt identities for ambiguity checks.
     """
     _validate_profile(profile)
     if (not _matches(SHA, main) or type(objectives) is not tuple
             or len(objectives) > MAX_OBJECTIVES or type(receipts) is not tuple
             or len(receipts) > MAX_OBJECTIVES * MAX_CRITERIA * 4):
         raise ValueError("invalid objective inventory")
+    if not _tokens(quarantined, MAX_OBJECTIVES):
+        raise ValueError("invalid objective quarantine")
+    held = set(quarantined)
     by_key = {}
     for o in objectives:
         _validate_objective(o)
@@ -196,6 +201,8 @@ def plan_objectives(profile, main, objectives, receipts=()):
                 result = Advice(key, o.role, "BLOCKED_GRAPH", (),
                                 tuple("UNKNOWN:" + d for d in missing) +
                                 tuple("BLOCKED:" + d for d in invalid))
+            elif key in held:
+                result = Advice(key, o.role, "WAIT_EVIDENCE", (), ("HISTORY_CONFLICT",))
             elif waiting:
                 # Never repeat already observed preparation simply because
                 # a prerequisite has not yet finished.

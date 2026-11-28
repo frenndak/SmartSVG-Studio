@@ -297,3 +297,66 @@ class MissionJournalTests(unittest.TestCase):
         with self.assertRaises(MissionError):
             self.j.import_snapshot(PROFILE, _canonical(snapshot))
         self.assertEqual(self.j.latest(PROFILE, OBJECTIVE.key), self.first)
+
+
+    def test_quarantined_pass_does_not_unblock_cross_role_dependents(self):
+        parent = replace(OBJECTIVE, role="B")
+        child = replace(OBJECTIVE, key="child", dependencies=(parent.key,))
+        grandchild = replace(OBJECTIVE, key="grandchild", dependencies=(child.key,))
+        independent = replace(OBJECTIVE, key="independent", priority=100)
+        proof = (
+            Receipt(PROFILE, M, parent.key, H, "proof", "PASS", True, "b"*64),
+            Receipt(PROFILE, M, child.key, H, "proof", "PASS", True, "c"*64),
+        )
+        result = plan_mission_resumption(
+            self.j, PROFILE, M, (parent, child, grandchild, independent),
+            role="A", receipts=proof, quarantined=(parent.key,))
+        advice = {m.objective.objective: m.objective for m in result.missions}
+        self.assertEqual(advice[child.key].action, "WAIT_DEPENDENCY")
+        self.assertEqual(advice[grandchild.key].action, "WAIT_DEPENDENCY")
+        self.assertEqual(result.selected.objective.objective, independent.key)
+        other = plan_mission_resumption(
+            self.j, PROFILE, M, (parent, child, grandchild, independent),
+            role="B", receipts=proof, quarantined=(parent.key,))
+        self.assertEqual(other.missions[0].checkpoint_status, "HISTORY_CONFLICT")
+        self.assertEqual(other.missions[0].objective.action, "WAIT_EVIDENCE")
+        self.assertIsNone(other.selected)
+
+    def test_quarantine_preserves_independent_preparation_but_not_acceptance(self):
+        child = replace(OBJECTIVE, key="child", dependencies=(OBJECTIVE.key,),
+                        preparation_allowed=True)
+        proof = Receipt(PROFILE, M, OBJECTIVE.key, H, "proof", "PASS", True, "b"*64)
+        result = plan_mission_resumption(
+            self.j, PROFILE, M, (OBJECTIVE, child), role="A",
+            receipts=(proof,), quarantined=(OBJECTIVE.key,))
+        self.assertEqual(result.selected.objective.objective, child.key)
+        self.assertEqual(result.selected.objective.action, "PREPARE_INDEPENDENT")
+        self.assertEqual(result.selected.objective.blockers, (OBJECTIVE.key,))
+
+    def test_quarantine_does_not_launder_ambiguous_receipt_identity(self):
+        independent = replace(OBJECTIVE, key="independent")
+        proof = tuple(Receipt(PROFILE, M, o.key, H, "proof", "PASS", True, "b"*64)
+                      for o in (OBJECTIVE, independent))
+        result = plan_mission_resumption(
+            self.j, PROFILE, M, (OBJECTIVE, independent), role="A",
+            receipts=proof, quarantined=(OBJECTIVE.key,))
+        self.assertEqual(result.selected.objective.objective, independent.key)
+        self.assertEqual(result.selected.objective.action, "VERIFY_CRITERION")
+
+    def test_unknown_quarantined_key_does_not_block_independent_inventory(self):
+        result = plan_mission_resumption(
+            self.j, PROFILE, M, (OBJECTIVE,), role="A",
+            quarantined=("unmapped-mission",))
+        self.assertEqual(result.selected.objective.objective, OBJECTIVE.key)
+
+    def test_quarantine_never_masks_dependency_cycle(self):
+        first = replace(OBJECTIVE, dependencies=("child",))
+        child = replace(OBJECTIVE, key="child", dependencies=(first.key,))
+        independent = replace(OBJECTIVE, key="independent")
+        result = plan_mission_resumption(
+            self.j, PROFILE, M, (first, child, independent), role="A",
+            quarantined=(first.key,))
+        advice = {m.objective.objective: m.objective for m in result.missions}
+        self.assertEqual(advice[first.key].action, "BLOCKED_GRAPH")
+        self.assertEqual(advice[child.key].action, "BLOCKED_GRAPH")
+        self.assertEqual(result.selected.objective.objective, independent.key)

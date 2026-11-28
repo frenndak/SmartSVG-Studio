@@ -380,7 +380,8 @@ def plan_mission_resumption(journal, profile, main, objectives, *, role, receipt
             or not all(_matches(TOKEN, key) for key in quarantined)
             or len(set(quarantined)) != len(quarantined)):
         raise MissionError("invalid mission quarantine")
-    plan = plan_objectives(profile, main, objectives, receipts)
+    plan = plan_objectives(profile, main, objectives, receipts,
+                           quarantined=quarantined)
     by_key = {objective.key: objective for objective in objectives}
     missions = []
     for advice in plan.objectives:
