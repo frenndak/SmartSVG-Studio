@@ -97,7 +97,7 @@ def read_imported_cycle(journal, plan, proposal, observation):
         SELECT c.ordinal,c.outcome,c.receipt,
                s.context,s.ordinal,s.outcome,s.receipt,
                l.context,l.source,l.evidence_digest,
-               e.number,e.head,e.main,e.policy,e.kind,e.raw
+               e.number,e.head,e.main,e.policy,e.kind,e.raw, source_link.run
         FROM (SELECT 1) anchor
         LEFT JOIN cycle c ON c.item=? AND c.head=? AND c.owner=? AND c.run=?
         LEFT JOIN incident_cycle_v1 s
@@ -105,13 +105,18 @@ def read_imported_cycle(journal, plan, proposal, observation):
         LEFT JOIN cycle_import_v1 l
             ON l.item=? AND l.incident=? AND l.owner=? AND l.run=?
         LEFT JOIN evidence e ON e.digest=?
+        LEFT JOIN cycle_import_v1 source_link
+            ON source_link.item=? AND source_link.incident=?
+            AND source_link.owner=? AND source_link.source=?
         """, (item,context,o.role,o.run_digest,
               item,incident,o.role,o.run_digest,
-              item,incident,o.role,o.run_digest,digest)).fetchone()
+              item,incident,o.role,o.run_digest,digest,
+              item,incident,o.role,o.source_digest)).fetchone()
     expected = (o.ordinal,o.outcome,receipt,
                 context,o.ordinal,o.outcome,receipt,
                 context,o.source_digest,digest,
-                number,proposal.head,plan.main,plan.policy_blob,"CYCLE_OUTCOME",raw)
+                number,proposal.head,plan.main,plan.policy_blob,"CYCLE_OUTCOME",raw,
+                o.run_digest)
     if row == expected:
         return CycleReadback("MATCHED", digest)
     if all(value is None for value in row):
@@ -156,6 +161,7 @@ def ingest_cycle(journal, plan, proposal, reservation, observation):
     stable_key = (item, incident, owner)
     exact_value = (o.ordinal, o.outcome, receipt)
     stable_value = (context, o.ordinal, o.outcome, receipt)
+    evidence_value = (number,proposal.head,plan.main,plan.policy_blob,"CYCLE_OUTCOME",raw)
     with journal.transaction():
         lease = journal.db.execute(
             "SELECT 1 FROM work WHERE item=? AND head=? AND owner=? "
@@ -170,18 +176,18 @@ def ingest_cycle(journal, plan, proposal, reservation, observation):
             "SELECT context,ordinal,outcome,receipt FROM incident_cycle_v1 "
             "WHERE item=? AND incident=? AND owner=? AND run=?",
             (*stable_key,o.run_digest)).fetchone()
-        stored = journal.db.execute("SELECT raw FROM evidence WHERE digest=?",
+        stored = journal.db.execute("SELECT number,head,main,policy,kind,raw FROM evidence WHERE digest=?",
                                     (digest,)).fetchone()
         link = journal.db.execute(
             "SELECT context,source,evidence_digest FROM cycle_import_v1 "
             "WHERE item=? AND incident=? AND owner=? AND run=?",
             (*stable_key,o.run_digest)).fetchone()
-        if exact is not None or stable is not None or link is not None:
+        if any(value is not None for value in (exact,stable,link,stored)):
             # Never fill a partially written legacy ledger by assuming that
             # it came from this observation. Reconcile it separately.
             return digest if (exact==exact_value and stable==stable_value
                               and link==(context,o.source_digest,digest)
-                              and stored==(raw,)) else None
+                              and stored==evidence_value) else None
         if journal.db.execute(
                 "SELECT 1 FROM cycle_import_v1 WHERE item=? AND incident=? "
                 "AND owner=? AND source=?", (*stable_key,o.source_digest)).fetchone():
@@ -204,8 +210,8 @@ def ingest_cycle(journal, plan, proposal, reservation, observation):
         journal.db.execute("INSERT OR IGNORE INTO evidence VALUES(?,?,?,?,?,?,?)",
                            (digest,number,proposal.head,plan.main,plan.policy_blob,
                             "CYCLE_OUTCOME",raw))
-        stored = journal.db.execute("SELECT raw FROM evidence WHERE digest=?",
+        stored = journal.db.execute("SELECT number,head,main,policy,kind,raw FROM evidence WHERE digest=?",
                                     (digest,)).fetchone()
-        if stored != (raw,):
+        if stored != evidence_value:
             raise ValueError("cycle evidence identity collision")
         return digest
