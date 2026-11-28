@@ -351,6 +351,75 @@ class MissionJournal:
 
 
 @dataclass(frozen=True)
+class WakeObservation:
+    """Externally observed resolution of one exact held checkpoint.
+
+    The observer must establish that the condition really changed. This
+    record cannot authenticate a scheduler or independently establish proof.
+    """
+    profile: Profile
+    objective: str
+    main: str
+    revision: str
+    role: str
+    generation: int
+    checkpoint_digest: str
+    condition: str
+    evidence: str
+
+
+def wake_held_mission(journal, profile, main, objectives, observation, *,
+                      receipts=(), quarantined=()):
+    """Resume one held mission only after fresh, exact, actionable evidence.
+
+    This is a local advisory checkpoint transition, not an executor or lease.
+    A stale observation, unresolved dependency, conflicting history or
+    replayed evidence never authorizes waking a mission. The append uses the
+    journal's normal generation/digest CAS; no retry on a changed checkpoint.
+    """
+    _validate_profile(profile)
+    if type(observation) is not WakeObservation:
+        raise MissionError("invalid wake observation")
+    o = observation
+    if (not _matches(TOKEN, o.objective) or not _matches(SHA, o.main)
+            or not _matches(SHA, o.revision) or o.role not in ROLES
+            or type(o.generation) is not int or not 1 <= o.generation <= MAX_EVENTS
+            or not _matches(DIGEST, o.checkpoint_digest)
+            or not _matches(TOKEN, o.condition) or not _matches(DIGEST, o.evidence)):
+        raise MissionError("invalid wake observation")
+    if o.profile != profile or o.main != main:
+        return None
+    # Plan first to validate the complete inventory and preserve receipt
+    # ambiguity, dependency and quarantine checks across both roles.
+    plan = plan_objectives(profile, main, objectives, receipts,
+                           quarantined=quarantined)
+    if o.objective in quarantined:
+        return None
+    objective = next((v for v in objectives if v.key == o.objective), None)
+    advice = next((v for v in plan.objectives if v.objective == o.objective), None)
+    if (objective is None or advice is None
+            or objective.role != o.role or objective.revision != o.revision
+            or advice.action not in ("REPAIR_CRITERION", "VERIFY_CRITERION",
+                                     "PREPARE_INDEPENDENT")):
+        return None
+    history = journal.history(profile, o.objective)
+    prev = history[-1] if history else None
+    if (prev is None or prev.state not in ("WAITING", "BLOCKED_LOCAL")
+            or (prev.generation, prev.digest, prev.main, prev.objective.revision,
+                prev.objective.role, prev.next_action) !=
+               (o.generation, o.checkpoint_digest, o.main, o.revision, o.role, o.condition)
+            or (prev.objective.criteria, prev.objective.dependencies,
+                prev.objective.preparation_allowed) !=
+               (objective.criteria, objective.dependencies, objective.preparation_allowed)
+            or any(c.evidence == o.evidence for c in history)):
+        return None
+    return journal.advance(profile, o.objective, expected_generation=o.generation,
+                           expected_digest=o.checkpoint_digest, main=main,
+                           revision=o.revision, role=o.role, state="ACTIVE",
+                           next_action=advice.action, evidence=o.evidence)
+
+
+@dataclass(frozen=True)
 class MissionAdvice:
     objective: Advice
     checkpoint_status: str
