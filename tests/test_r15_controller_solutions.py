@@ -4,7 +4,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 from tools.smartsvg_controller_objectives import Profile
-from tools.smartsvg_controller_solutions import Solution, SolutionMemory
+from tools.smartsvg_controller_solutions import Solution, SolutionMemory, ExhaustedAttempt
 
 PROFILE = Profile("smartsvg","frenndak/SmartSVG-Studio","main","a"*40,"b"*40)
 INCIDENT, COMPAT, RECEIPT = (c*64 for c in "cde")
@@ -187,3 +187,77 @@ class SolutionMemoryTests(unittest.TestCase):
                         ("RETRY_READ_ALTERNATE", "INSPECT_INDEPENDENT")):
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
                 self.alternatives(attempted=invalid)
+
+
+    def exhaustion(self, **kwargs):
+        record = ExhaustedAttempt(PROFILE, INCIDENT, "pr:195", COMPAT, "9"*64,
+                                  "A", "RETRY_READ_ALTERNATE", "8"*64)
+        return replace(record, **kwargs)
+
+    def remembered(self, memory=None, **kwargs):
+        args = dict(profile=PROFILE, incident=INCIDENT, resource="pr:195",
+                    compatibility=COMPAT, context="9"*64, role="A",
+                    known_present=("alternate-read-supported",),
+                    known_absent=("write-result-unknown",), verify=lambda s: True)
+        args.update(kwargs)
+        return (memory or self.m).remembered_alternatives(**args)
+
+    def test_exhaustion_survives_reopen_and_selects_untried_method(self):
+        self.m.store(SOLUTION)
+        self.m.store(replace(SOLUTION, strategy="INSPECT_INDEPENDENT",
+                             validation_digest="1"*64))
+        self.assertTrue(self.m.record_exhaustion(self.exhaustion()))
+        other = SolutionMemory(self.path)
+        try:
+            result = self.remembered(other)
+            self.assertEqual([h.strategy for h in result.hints], ["INSPECT_INDEPENDENT"])
+            self.assertEqual(result.skipped_attempted, 1)
+        finally:
+            other.close()
+
+    def test_exhaustion_is_exact_context_and_role_scoped(self):
+        self.m.store(SOLUTION)
+        self.m.record_exhaustion(self.exhaustion())
+        self.assertEqual(self.remembered().hints, ())
+        for kw in (dict(context="7"*64), dict(role="B")):
+            self.assertEqual(len(self.remembered(**kw).hints), 1)
+
+    def test_exhaustion_is_idempotent_and_receipt_cannot_be_relabelled(self):
+        first = self.exhaustion()
+        self.assertTrue(self.m.record_exhaustion(first))
+        self.assertTrue(self.m.record_exhaustion(first))
+        for changed in (replace(first, evidence="7"*64),
+                        replace(first, strategy="INSPECT_INDEPENDENT"),
+                        replace(first, role="B"), replace(first, context="7"*64)):
+            self.assertFalse(self.m.record_exhaustion(changed))
+        self.assertEqual(self.m.db.execute("SELECT COUNT(*) FROM exhausted_attempt_v1")
+                         .fetchone()[0], 1)
+
+    def test_corrupt_attempt_is_not_interpreted_as_fresh_strategy(self):
+        self.m.store(SOLUTION)
+        self.m.record_exhaustion(self.exhaustion())
+        self.m.db.execute("UPDATE exhausted_attempt_v1 SET raw=?", (b"corrupt",))
+        result = self.remembered()
+        self.assertEqual(result.status, "ATTEMPT_HISTORY_INVALID")
+        self.assertEqual(result.hints, ())
+
+    def test_unavailable_attempt_memory_does_not_manufacture_advice(self):
+        self.m.store(SOLUTION)
+        self.m.db.execute("DROP TABLE exhausted_attempt_v1")
+        result = self.remembered()
+        self.assertEqual(result.status, "ATTEMPT_MEMORY_UNAVAILABLE")
+        self.assertEqual(result.hints, ())
+
+    def test_attempt_bound_and_invalid_input_preserve_history(self):
+        with patch("tools.smartsvg_controller_solutions.MAX_ATTEMPTS", 1):
+            self.assertTrue(self.m.record_exhaustion(self.exhaustion()))
+            with self.assertRaises(ValueError):
+                self.m.record_exhaustion(self.exhaustion(strategy="INSPECT_INDEPENDENT",
+                                                        evidence="7"*64))
+        for invalid in (self.exhaustion(evidence="raw"),
+                        self.exhaustion(strategy="RETRY_UNKNOWN_WRITE"),
+                        self.exhaustion(role="C")):
+            with self.assertRaises(ValueError):
+                self.m.record_exhaustion(invalid)
+        self.assertEqual(self.m.db.execute("SELECT COUNT(*) FROM exhausted_attempt_v1")
+                         .fetchone()[0], 1)
