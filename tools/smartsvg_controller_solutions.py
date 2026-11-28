@@ -15,6 +15,7 @@ from .smartsvg_controller_objectives import Profile, _validate_profile, _matches
 MAX_SOLUTIONS = 128
 MAX_HISTORY = 32
 MAX_RECORD = 8192
+MAX_ATTEMPTS = 512
 STRATEGIES = ("RETRY_READ_ALTERNATE", "INSPECT_INDEPENDENT", "REPAIR_AND_RETEST",
               "RECONCILE_STATE", "PREPARE_FIXTURE", "REQUEST_REVIEW_HANDOFF",
               "WAIT_FOR_CONDITION")
@@ -33,6 +34,38 @@ class Solution:
     validation_digest: str
     prerequisites: tuple = ()
     contraindications: tuple = ()
+
+
+@dataclass(frozen=True)
+class ExhaustedAttempt:
+    """Externally verified exhaustion, not a transient wait or a mere trial.
+
+    Context is an exact observed fingerprint, separate from compatibility.
+    The observer must establish the actual attempt and its outcome.
+    """
+    profile: Profile
+    incident: str
+    resource: str
+    compatibility: str
+    context: str
+    role: str
+    strategy: str
+    evidence: str
+
+
+def _attempt_identity(attempt):
+    if type(attempt) is not ExhaustedAttempt:
+        raise ValueError("invalid exhausted attempt")
+    scope = _scope(attempt.profile)
+    if (not all(_matches(DIGEST, v) for v in
+                (attempt.incident, attempt.compatibility, attempt.context, attempt.evidence))
+            or not _matches(TOKEN, attempt.resource)
+            or attempt.role not in ("A", "B") or attempt.strategy not in STRATEGIES):
+        raise ValueError("invalid exhausted attempt fields")
+    raw = _canonical({"version": 1, **asdict(attempt)})
+    if len(raw) > MAX_RECORD:
+        raise ValueError("attempt too large")
+    return scope, sha256(raw).hexdigest(), raw
 
 
 @dataclass(frozen=True)
@@ -122,6 +155,13 @@ class SolutionMemory:
             UNIQUE(scope, validation))""")
         self.db.execute("""CREATE INDEX IF NOT EXISTS solution_scope_v1
             ON solution_v1(scope, incident, resource, compatibility)""")
+        self.db.execute("""CREATE TABLE IF NOT EXISTS exhausted_attempt_v1(
+            scope TEXT NOT NULL, incident TEXT NOT NULL, resource TEXT NOT NULL,
+            compatibility TEXT NOT NULL, context TEXT NOT NULL, role TEXT NOT NULL,
+            strategy TEXT NOT NULL, evidence TEXT NOT NULL, digest TEXT NOT NULL,
+            raw BLOB NOT NULL,
+            PRIMARY KEY(scope,incident,resource,compatibility,context,role,strategy),
+            UNIQUE(scope,evidence))""")
 
     def close(self):
         self.db.close()
@@ -164,6 +204,80 @@ class SolutionMemory:
             self.db.execute("ROLLBACK")
             raise
         return digest
+
+    def record_exhaustion(self, attempt):
+        """Append independently established exhaustion once, never overwrite.
+
+        False means a conflicting prior observation or a reused receipt.
+        Transient failure/wait must not be submitted as exhaustion.
+        """
+        scope, digest, raw = _attempt_identity(attempt)
+        key = (scope, attempt.incident, attempt.resource, attempt.compatibility,
+               attempt.context, attempt.role, attempt.strategy)
+        value = (attempt.evidence, digest, raw)
+        self.db.execute("BEGIN IMMEDIATE")
+        try:
+            old = self.db.execute(
+                "SELECT evidence,digest,raw FROM exhausted_attempt_v1 WHERE scope=? "
+                "AND incident=? AND resource=? AND compatibility=? AND context=? "
+                "AND role=? AND strategy=?", key).fetchone()
+            if old is not None:
+                result = old == value
+            elif self.db.execute("SELECT 1 FROM exhausted_attempt_v1 WHERE scope=? AND evidence=?",
+                                 (scope, attempt.evidence)).fetchone():
+                result = False
+            else:
+                count = self.db.execute("SELECT COUNT(*) FROM exhausted_attempt_v1 WHERE scope=?",
+                                        (scope,)).fetchone()[0]
+                if count >= MAX_ATTEMPTS:
+                    raise ValueError("attempt inventory full; reviewed archival required")
+                self.db.execute("INSERT INTO exhausted_attempt_v1 VALUES(?,?,?,?,?,?,?,?,?,?)",
+                                (*key, *value))
+                result = True
+            self.db.execute("COMMIT")
+        except BaseException:
+            self.db.execute("ROLLBACK")
+            raise
+        return result
+
+    def remembered_alternatives(self, profile, incident, resource, compatibility, *,
+                                context, role, known_present=(), known_absent=(), verify):
+        """Use durable exact-context exhaustion without sharing role authority.
+
+        Invalid attempt history is not equivalent to no failed attempts.
+        Return no memory advice in that case; callers may work independently.
+        No writes, no retry, and no scheduler or permission proof.
+        """
+        scope = _scope(profile)
+        if (not all(_matches(DIGEST, v) for v in (incident, compatibility, context))
+                or not _matches(TOKEN, resource) or role not in ("A", "B")
+                or not _flags(known_present) or not _flags(known_absent)
+                or set(known_present) & set(known_absent) or not callable(verify)):
+            raise ValueError("invalid attempt context")
+        try:
+            rows = self.db.execute(
+                "SELECT strategy,evidence,digest,raw FROM exhausted_attempt_v1 WHERE scope=? "
+                "AND incident=? AND resource=? AND compatibility=? AND context=? AND role=? "
+                "ORDER BY strategy LIMIT ?",
+                (scope, incident, resource, compatibility, context, role, len(STRATEGIES)+1)
+            ).fetchall()
+        except sqlite3.Error:
+            return SolutionAlternatives((), status="ATTEMPT_MEMORY_UNAVAILABLE")
+        if len(rows) > len(STRATEGIES):
+            return SolutionAlternatives((), status="ATTEMPT_HISTORY_INVALID")
+        attempted = []
+        for strategy, evidence, digest, raw in rows:
+            try:
+                observed = ExhaustedAttempt(profile, incident, resource, compatibility,
+                                           context, role, strategy, evidence)
+                if _attempt_identity(observed) != (scope, digest, raw):
+                    raise ValueError("attempt integrity mismatch")
+            except (ValueError, TypeError):
+                return SolutionAlternatives((), status="ATTEMPT_HISTORY_INVALID")
+            attempted.append(strategy)
+        return self.alternatives(profile, incident, resource, compatibility,
+                                 known_present=known_present, known_absent=known_absent,
+                                 attempted=tuple(attempted), verify=verify)
 
     def hints(self, profile, incident, resource, compatibility, *, known_present=(),
               known_absent=(), verify):
