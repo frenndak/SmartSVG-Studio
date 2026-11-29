@@ -298,3 +298,20 @@ Ces identifiants suivent les chantiers de clôture, non des capacités nouvelles
 **Core DONE** : critères T0/T1 et §9 effectivement satisfaits, F02–F05 qualifiés selon leur périmètre, premier pilote B réel terminé pour déclarer B opérationnel. **Advanced DONE** : continuité et passation réelles F06–F09, mesure F10 avec limites explicites et promotion distincte F11 conformément à §9. Une insuffisance de données de mesure interdit d'annoncer des gains, pas d'inventer une nouvelle dépendance de livraison produit. Adaptive et portabilité restent évalués séparément. Les objectifs ≥90% cycles admissibles utiles, -90% escalades évitables et -70% redondance restent exploratoires tant que la baseline et la fenêtre comparable ne sont pas suffisantes.
 
 État initial : plan accepté en session propriétaire, **publication documentaire proposée dans #204, adoption sur main non effectuée**. Aucun changement de droits, de cadence ou de politique implicite.
+
+
+### 15.5 Checkpoint propriétaire — activation effective de la préparation, 29 novembre 2026
+
+Ce checkpoint met à jour les observations de §15.1–15.2 ; les critères, statuts de clôture et la politique effective restent inchangés. Source d'autorité : main, pas cette PR documentaire.
+
+| Chantier | État observé | Preuve nouvelle et reprise |
+|---|---|---|
+| F01 | DONE | #211 `ef3349f99fa68d2c0ca29fea50f0874dc9e27571` et #208 `f44eeded31fee2c03db2b759d34fd1789d85af88` : sept workflows applicables success ; jobs Windows 141329140228 et 141329165875, test corruption SQLite exécuté PASS. Ne pas répéter. |
+| F02 | PARTIAL | Deux prompts relus, actifs H:55/H:25, priorité dynamique, reprise de preuve et changement de candidat. #212 fusionnée ; la production effective de nouveaux correctifs par A/B reste à observer. Une exécution enregistrée ne prouve pas une action utile. |
+| F03 | PARTIAL | #194 et #195 inchangées, revues A/B finales encore attendues. Comparaison du CPU base `c161e663cd841eef5eb47646d6e907904d26e60b` au main `49c56f74d6d357077fbd7103f4ac4ab46a4e23c8` : sept commits, aucun changement moteur produit, tests produit ou workflows G0/préflight/CPU/stabilité ; réutiliser preuves immuables applicables après contrôle indépendant. |
+| F04 | NOT_RUN | [Route et paquet réels](https://github.com/frenndak/SmartSVG-Studio/actions/runs/46270238154/job/141369304460) à 14:00:05 UTC, A/#194 REVIEW, B/#195 REVIEW, WIP3, queue complète, journal IDLE, cinq steps PASS et G0 main PASS. Conseil seulement, aucune fusion ni qualification pilote. Fraîcheur 0–90 min et tous contrôles §7 à relire par B ; ne jamais recycler hors fenêtre. |
+| F05 | PARTIAL | [#212](https://github.com/frenndak/SmartSVG-Studio/pull/212) fusionnée après revue propriétaire, main exact `49c56f74d6d357077fbd7103f4ac4ab46a4e23c8`, [G0 push PASS](https://github.com/frenndak/SmartSVG-Studio/actions/runs/46270238126), READY/AGENTS/politique §8 et prompts concordants, journal genesis/IDLE. Préparation bornée des huit branches activée ; aucune promotion automatique de gouvernance. |
+| F06–F08 | PARTIAL | #209 possède un pin de politique devenu ancien ; [correctif ciblé transmis à A](https://github.com/frenndak/SmartSVG-Studio/pull/209#issuecomment-7256951271) : nouveau blob `60db851adf99c298639a0c1bbc3b3c991432af51`, quatre pins de roadmap inchangés. Préserver refus des anciennes preuves et profils ; aucun stockage cross-host privé démontré. |
+| F09–F11 | PARTIAL / INSUFFICIENT_DATA (F10) | Pas de nouvelle preuve d'exploitation, de continuité, de mesure comparable ni de portabilité. F12 reste optionnel. |
+
+La préparation reste strictement limitée au §8 effectif, avec contrôle des refs, CAS et revue différée. La revue technique propriétaire de #212 n'est pas un GitHub APPROVED ni un verdict indépendant A/B. Aucun achat de crédit, nouvelle tâche, publication, modification de règles GitHub ou nouveau droit de fusion. Ne pas fusionner #208 ; ne pas déplacer main uniquement pour publier ce checkpoint avant qualification du pilote. Prochaine reprise : verdict indépendant #195 et #194, F04 si réellement admissible, correctif #209 par A et lots distincts des deux agents.
