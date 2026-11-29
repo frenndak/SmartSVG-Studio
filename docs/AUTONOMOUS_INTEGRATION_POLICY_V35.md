@@ -140,3 +140,31 @@ ni autorité à A. Les limites de l'historique (256 commits), la preuve
 de non-réécriture et les erreurs terminales nécessitent un traitement
 owner distinct avant généralisation. Ne pas exiger un deuxième clic
 humain pour une fusion R13 admissible en dehors d'un intent incertain.
+
+
+## 8. Délégation technique temporaire R15.2 — décision propriétaire du 29/11/2026
+
+Le propriétaire demande d'accélérer la finalisation F01–F12 en permettant aux deux tâches existantes de produire des corrections réelles, plutôt que des propositions seules. Exception temporaire, exclusivement pour préparer des candidats de gouvernance : elle ne rend pas ces candidats auto-fusionnables et ne modifie pas §§1–7 pour le produit ou le pilote.
+
+**Activation cumulative :** cette PR d'amendement revue et intégrée hors automation sur main, G0 push exact-main PASS, AGENTS et READY concordants (exactement un `R15_2_BRANCH_PREPARATION=AUTHORIZED`), prompts A/B relus et concordants, journal pilote sans intent non terminal. Si absence, désaccord, STOP ou preuve inconnue : conserver le périmètre antérieur, lecture/test/propositions uniquement pour R15.2. Avant promotion, aucun droit nouveau. La promotion peut déplacer le contexte main/policy : requalifier uniquement les preuves affectées, notamment la route et les pins du profil SmartSVG ; ne jamais réutiliser un paquet de pilote périmé. Si le pilote devient admissible avant promotion, terminer le pilote d'abord.
+
+**Périmètre positif, branches exactes existantes (aucune création de branche de gouvernance par les tâches) :**
+
+| Writer | PR | Branche |
+|---|---|---|
+| A | #203 | owner/r15a-isolate-candidate-failures-20261126 |
+| A | #205 | owner/r15-2-t1-cross-role-ci-fallback-20261126 |
+| A | #207 | owner/r15-2-t1-objective-planner-20261127 |
+| A | #209 | owner/r15-2-t2-mission-checkpoints-20261127 |
+| B | #202 | owner/r15b-live-recovery-advice-20261126 |
+| B | #206 | owner/r15-2-t1-stable-incident-recovery-20261126 |
+| B | #210 | owner/r15-2-t3-cycle-metrics-20261127 |
+| B | #211 | owner/r15-2-t2-cycle-ingestion-20261127 |
+
+Sur ces seules PR ouvertes du même dépôt vers main, l'écrivain désigné peut ajouter ou modifier uniquement des fichiers Python `tools/smartsvg_controller_*.py` et leurs tests `tests/test_r15_controller_*.py` (fichiers directs dans ces répertoires, aucun chemin traversant, symlink, suppression ou renommage). Un défaut démontré ou un critère Fxx non satisfait justifie chaque micro-lot. Pas de code qui élargit droits, autorisations de fusion, scope d'écriture, accès secrets, exécution d'ordres non fiables, ou affaiblit les vérifications de provenance, exact HEAD, CAS, isolation, intégrité ou critères de test. Pas de changement de configuration, workflow, politique, admission, AGENTS, READY, docs, fixtures privées, dépendances, journal ou prompt au titre de cette exception. #204 et #208 restent owner-only ; #208 DO NOT MERGE. Ne pas dupliquer des modifications dans plusieurs branches empilées : préparer le correctif au lot d'origine, signaler les dépendances et laisser l'assemblage/promotion au propriétaire. Ne jamais ouvrir ou fusionner une PR de gouvernance à partir des tâches. L'agent ne peut pas modifier le texte de cette exception, sa liste de branches ou sa propre mission.
+
+**Exécution :** lire main, policy, READY et les deux tâches actives avant écriture ; vérifier identité de PR et branche, HEAD/ref exacts, dernier writer et commentaires de passation. Si autre writer ou changement concurrent inexpliqué, isoler cette branche et poursuivre une autre action ; pas de force ni de transfert automatique. Commit à parent HEAD unique, update_ref avec expected_sha strict et force=false, relire le nouveau HEAD et diff. Si résultat ambigu, réconcilier avant autre écriture. Un micro-lot focalisé plus correctif lié par cycle, tests pertinents, preuve vérifiable et risque/réversibilité ; ne pas supprimer/affaiblir les assertions. L'autre agent contre-expertise en cycle ultérieur sur HEAD exact, publie une revue technique (jamais APPROVED fictif). Attente CI ou blocage local : autre travail admissible, revue, diagnostic, F03/F04. Les branches de préparation existantes ne sont pas des places WIP produit et aucune nouvelle branche n'est autorisée par cette exception.
+
+**Intégration :** aucune promotion des PR #202–#211 ni de cet amendement par A/B. La session propriétaire reste responsable de la revue de gouvernance, des intégrations séparées, du G0 exact-main, de la requalification des pins et de la bascule runtime. A jamais de merge ; B seul conserve le squash produit R13 et le pilote §7, une fusion maximum par cycle. Aucun transfert du journal pilote à A. F04, F03 et le travail indépendant du produit ne doivent pas attendre une préparation R15.2 sans rapport.
+
+**Fin :** après Core/Advanced qualifiés (F01–F11 dans leurs périmètres, options et portabilité séparées), proposer le retrait explicite de la délégation, retour des prompts à V3.5 et retrait du marqueur dans une session propriétaire. Aucun maintien automatique, extension de branches, changement de droits ou nouvelle tâche. Les gains d'autonomie restent à mesurer sur les exécutions réelles.

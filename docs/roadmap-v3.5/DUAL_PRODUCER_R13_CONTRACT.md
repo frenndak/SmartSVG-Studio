@@ -69,3 +69,7 @@ La PR de gouvernance [#176](https://github.com/frenndak/SmartSVG-Studio/pull/176
 - Ancienne tâche de conception SmartSVG `6af11763da8c8191ada586da08323e99` en pause; trois tâches TITAN actives inchangées.
 
 Ces résultats prouvent **configuration et activation**, pas une première exécution R13 ni un gain de développement déjà réalisé. Le contrôle de l'état scheduler, CI et GitHub actuel doit rester répété à chaque cycle avant mutation à risque; les reçus ci-dessus sont historiques. Le registre `EXECUTION_STATE.json` est mis à jour par la PR de gouvernance de reçu séparée, qui exige elle aussi CI exact-head et G0 push après fusion.
+
+
+## Amendement temporaire de préparation R15.2 — 29/11/2026
+L'exception de préparation définie exclusivement au §8 de la politique V3.5, après promotion propriétaire et G0 exact-main, ne modifie pas les rôles R13, le WIP produit, le budget de fusion ou le pilote. Les branches et fichiers autorisés sont bornés par le §8 ; aucune fusion de gouvernance par les tâches, aucun changement de leurs propres pouvoirs. Avant activation, lecture/test/propositions seulement pour le contrôleur. Les contraintes R13 restent effectives.
