@@ -15,7 +15,7 @@ from .smartsvg_controller_objectives import (
 
 REPOSITORY = "frenndak/SmartSVG-Studio"
 POLICY_PATH = "docs/AUTONOMOUS_INTEGRATION_POLICY_V35.md"
-POLICY_PIN = "d18aa357a8954ef4091f5219ad938cdc3f30846a"
+POLICY_PIN = "60db851adf99c298639a0c1bbc3b3c991432af51"
 BACKLOG_PATH = "docs/roadmap-v3.5/BACKLOG_AND_DEPENDENCIES.md"
 SOURCE_PINS = (
     (BACKLOG_PATH, "8f8a858481d921fbd1a54d1a1f37aa65b613453d"),

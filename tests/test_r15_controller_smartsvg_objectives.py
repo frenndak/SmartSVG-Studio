@@ -100,6 +100,28 @@ class SmartSVGObjectiveAdapterTests(unittest.TestCase):
         self.assertEqual(self.observe(profile=replace(P,policy_blob="b"*40)).status,
                          "SOURCE_REVIEW_REQUIRED")
 
+    def test_previous_policy_pin_cannot_resume_after_reviewed_repin(self):
+        previous = "d18aa357a8954ef4091f5219ad938cdc3f30846a"
+        self.assertEqual(POLICY_PIN, "60db851adf99c298639a0c1bbc3b3c991432af51")
+        old_profile = replace(P, policy_blob=previous)
+        journal = Mock()
+        result = observe_smartsvg_mission_resumption(
+            source, journal, old_profile, M, {"W01-V1-CORE": M}, role="B")
+        journal.latest.assert_not_called()
+        self.assertEqual(result.status, "SOURCE_REVIEW_REQUIRED")
+        self.assertIsNone(result.mission_plan)
+        def stale_policy(path):
+            if path == f"/contents/{POLICY_PATH}?ref={M}":
+                return {"sha":previous}
+            return source(path)
+        stale = self.observe(get=stale_policy)
+        self.assertEqual(stale.status, "SOURCE_REVIEW_REQUIRED")
+        self.assertEqual(stale.objectives, ())
+        fresh = self.observe()
+        self.assertEqual(fresh.status, "OBSERVED_PARTIAL_GRAPH")
+        self.assertFalse(fresh.merge_authorized)
+        self.assertFalse(fresh.agent_work_executed)
+
     def test_main_drift_or_optional_transport_failure_never_produces_graph(self):
         calls=0
         def drift(path):
