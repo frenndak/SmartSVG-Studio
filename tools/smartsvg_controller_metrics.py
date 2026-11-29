@@ -185,13 +185,18 @@ def _deliveries(deliveries, start, end, prior):
             rejected += 1
             continue
         valid.append(d)
+    # Keep structurally valid product identities even when their PR was
+    # already quarantined. Another PR cannot recycle an ambiguous identity
+    # within this period (or evade the prior-window duplicate check).
     identity = {}
-    for d in valid:
-        for kind,value in (("merge",d.merge),("receipt",d.acceptance_digest)):
-            identity.setdefault((kind,value),set()).add(d.number)
+    for rows in by_pr.values():
+        for d in rows:
+            if d.product:
+                for kind,value in (("merge",d.merge),("receipt",d.acceptance_digest)):
+                    identity.setdefault((kind,value),set()).add(d.number)
     conflicted = {n for rows in identity.values() if len(rows)>1 for n in rows}
     kept = [d for d in valid if d.number not in conflicted]
-    rejected += len(conflicted)
+    rejected += sum(d.number in conflicted for d in valid)
     durations = [(_utc(d.merged)-_utc(d.opened)).total_seconds()/3600 for d in kept]
     # Retain even conflicting previously observed identities so they cannot
     # be recycled as apparently new deliveries in a later comparison window.

@@ -187,3 +187,13 @@ class MetricsTests(unittest.TestCase):
         s = summarize(BASE, (invalid, later))
         self.assertEqual((s.productive, s.rejected, s.duplicate_artifacts),
                          (1, 1, 0))
+
+    def test_quarantined_delivery_identity_not_recycled_in_same_period(self):
+        a,b=delivery(BASE,1),delivery(BASE,2)
+        conflict=replace(a,head=digest("other-head")[:40])
+        for reused in (replace(b,merge=a.merge),
+                       replace(b,acceptance_digest=a.acceptance_digest)):
+            for rows in ((a,conflict,reused),(reused,conflict,a)):
+                s=summarize(BASE,deliveries=rows)
+                self.assertEqual((s.delivered,s.lead_time_hours_median,
+                                  s.delivery_rejected),(0,None,3))
