@@ -1,3 +1,4 @@
+from contextlib import closing
 import os
 import sqlite3
 import subprocess
@@ -114,7 +115,9 @@ class PrivateCycleStoreTests(unittest.TestCase):
         self.store.initialize()
         with self.assertRaises(OSError):
             PrivateCycleStore(self.path,Q).read()
-        with sqlite3.connect(self.path) as db:
+        # sqlite3.Connection.__exit__ commits or rolls back, but does not close.
+        # Close explicitly before Windows temporary-directory cleanup.
+        with closing(sqlite3.connect(self.path)) as db, db:
             db.execute("UPDATE cycle_archive_v1 SET digest='wrong'")
         with self.assertRaises(OSError):
             self.store.read()
