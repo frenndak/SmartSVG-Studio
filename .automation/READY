@@ -21,3 +21,7 @@ Owner amendment 2026-11-19: second SmartSVG engineering task B is authorized onl
 
 R15_2_BRANCH_PREPARATION=AUTHORIZED
 Owner amendment 2026-11-29: temporary R15.2 candidate preparation only per §8 of docs/AUTONOMOUS_INTEGRATION_POLICY_V35.md, exact writer/branch/file allowlist, reviewed owner promotion, exact-main G0 PASS and verified A/B prompt handoff required. No governance autofusion, new product rights, self-amendment, or change to source admission. Missing evidence: prior scope unchanged.
+
+R16_PRODUCT_HANDOFF=AUTHORIZED
+R16_MERGE_EXECUTOR=BROK
+Proposed owner-directed handoff, 2026-12-25: only ordinary V35 product role following separate owner governance review and merge, exact-main G0 push PASS and recorded readback of Brok prompt/cadence plus paused A/B. The R13 markers above are historical after R16 takes effect, not a second live executor. Before verified activation or if evidence disagrees: DRAFT-only / NO_MERGE, without fallback. No R15-B pilot, R15.2 preparation, policy or admission authority transferred.
