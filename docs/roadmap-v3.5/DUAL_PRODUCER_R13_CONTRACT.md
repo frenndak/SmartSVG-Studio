@@ -73,3 +73,6 @@ Ces résultats prouvent **configuration et activation**, pas une première exéc
 
 ## Amendement temporaire de préparation R15.2 — 29/11/2026
 L'exception de préparation définie exclusivement au §8 de la politique V3.5, après promotion propriétaire et G0 exact-main, ne modifie pas les rôles R13, le WIP produit, le budget de fusion ou le pilote. Les branches et fichiers autorisés sont bornés par le §8 ; aucune fusion de gouvernance par les tâches, aucun changement de leurs propres pouvoirs. Avant activation, lecture/test/propositions seulement pour le contrôleur. Les contraintes R13 restent effectives.
+
+## Proposition R16, 25/12/2026 — succession du rôle produit uniquement
+Le R13 ci-dessus reste l'historique exact et la référence de ses garde-fous. Voir [passation Brok](BROK_MERGE_HANDOFF_R16.md) et §9 de la politique V35. Après promotion propriétaire distincte, G0 exact-main et reçu de passation vérifié uniquement, Brok remplace B **pour le rôle de fusion produit ordinaire**, A/B restent en pause. Aucun changement de WIP, distinction auteur/réviseur, revue différée, contrôles exact-HEAD, protection GitHub, budget d'une fusion/cycle, G0 push post-fusion, droit sur le pilote §7 ou préparation R15.2 §8. Pas de fallback ni double fusionnaire ; toute incohérence donne NO_MERGE / DRAFT-only. Ceci n'est pas un reçu d'activation.
